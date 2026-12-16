@@ -84,7 +84,9 @@ export const updateUserById = async (req: AuthRequest, res: Response) => {
       userId,
       projectId,
       status: MembershipStatus.Active,
-    });
+    })
+      .select("role")
+      .lean();
 
     if (!membership) {
       res.status(404).json({ message: "User not found in this project" });
@@ -99,12 +101,12 @@ export const updateUserById = async (req: AuthRequest, res: Response) => {
     const updatedUser = await User.findByIdAndUpdate(userId, updateData, {
       new: true,
       runValidators: true,
-    });
+    }).lean();
 
     res.status(200).json({
       message: "User updated",
       user: {
-        ...updatedUser?.toObject(),
+        ...updatedUser,
         role: membership.role,
       },
     });

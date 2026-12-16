@@ -67,7 +67,9 @@ export const socialLogin = async (req: ApiKeyRequest, res: Response) => {
     const existingAccount = await SocialAccount.findOne({
       provider,
       providerUserId: profile.providerUserId,
-    });
+    })
+      .select("userId")
+      .lean();
 
     if (existingAccount) {
       // Returning user — log them in (parallel lookups)
@@ -163,26 +165,25 @@ export const socialLogin = async (req: ApiKeyRequest, res: Response) => {
       });
     }
 
-    // Link social account
-    await SocialAccount.create({
-      provider,
-      providerUserId: profile.providerUserId,
-      userId: user._id,
-      email: profile.email,
-      displayName: profile.displayName,
-    });
-
-    if (GRANT_ACCESS_TO_ALL_PROJECTS) {
-      await grantAllProjectsAccess(user._id.toString());
-    }
-
-    const { accessToken, refreshToken, expiresAt } = await createTokenPair(
-      user._id.toString(),
-      user.email,
-      membership.role,
-      projectId,
-      membership._id.toString()
-    );
+    // Link the account, grant project access and issue tokens — all independent
+    // once the user and membership are known, so one round trip instead of three.
+    const [{ accessToken, refreshToken, expiresAt }] = await Promise.all([
+      createTokenPair(
+        user._id.toString(),
+        user.email,
+        membership.role,
+        projectId,
+        membership._id.toString()
+      ),
+      SocialAccount.create({
+        provider,
+        providerUserId: profile.providerUserId,
+        userId: user._id,
+        email: profile.email,
+        displayName: profile.displayName,
+      }),
+      GRANT_ACCESS_TO_ALL_PROJECTS ? grantAllProjectsAccess(user._id.toString()) : undefined,
+    ]);
 
     res.status(200).json({
       message: "Login successful",
@@ -282,7 +283,7 @@ export const unlinkSocialAccount = async (req: AuthRequest, res: Response) => {
     // Ensure user has at least one other auth method
     const [user, socialAccounts] = await Promise.all([
       User.findById(userId).select("+password").lean(),
-      SocialAccount.find({ userId }).lean(),
+      SocialAccount.find({ userId }).select("provider").lean(),
     ]);
     const hasPassword = !!user?.password;
     const otherSocialAccounts = socialAccounts.filter((a) => a.provider !== provider);

@@ -1,7 +1,5 @@
 import { Response } from "express";
-import crypto from "crypto";
 import { Types } from "mongoose";
-import bcrypt from "bcrypt";
 import { User, UserProjectMembership } from "../models";
 import { AuthRequest, MembershipRole, MembershipStatus, canManageRole } from "../types";
 import { cleanupOrphanedUser } from "../services/cleanupUserData";
@@ -77,18 +75,15 @@ export const inviteMember = async (req: AuthRequest, res: Response) => {
       return;
     }
 
-    // Find or create user
-    let user = await User.findOne({ email });
-    if (!user) {
-      // Generate a random password for invited users — they must reset it or use passkey
-      const tempPassword = crypto.randomBytes(32).toString("hex");
-      const hashedPassword = await bcrypt.hash(tempPassword, 10);
-      user = await User.create({ email, password: hashedPassword });
-    }
+    // Find or create user. Invited users get no password — they sign in with
+    // a passkey or social login. (A random one would cost a bcrypt hash for a
+    // secret nobody knows, and would count as a usable sign-in method.)
+    const existingUser = await User.findOne({ email }).select("_id").lean();
+    const userId = existingUser?._id ?? (await User.create({ email }))._id;
 
     // Check if membership already exists
     const existingMembership = await UserProjectMembership.findOne({
-      userId: user._id,
+      userId,
       projectId,
     });
 
@@ -111,7 +106,7 @@ export const inviteMember = async (req: AuthRequest, res: Response) => {
     }
 
     const membership = await UserProjectMembership.create({
-      userId: user._id,
+      userId,
       projectId,
       role,
       status: MembershipStatus.Pending,
@@ -222,23 +217,25 @@ export const leaveProject = async (req: AuthRequest, res: Response) => {
     const projectId = req.user?.projectId;
     const userId = req.user?.id;
 
-    const membership = await UserProjectMembership.findOne({
+    // Owner cannot leave without transferring ownership — enforced in the
+    // filter so the happy path is a single round trip.
+    const { deletedCount } = await UserProjectMembership.deleteOne({
       userId,
       projectId,
+      role: { $ne: MembershipRole.Owner },
     });
 
-    if (!membership) {
-      res.status(404).json({ message: "Membership not found" });
+    if (deletedCount === 0) {
+      // Nothing deleted: either there is no membership, or it is the owner's.
+      const isOwner = await UserProjectMembership.exists({ userId, projectId });
+      if (isOwner) {
+        res.status(403).json({ message: "Owner must transfer ownership before leaving" });
+      } else {
+        res.status(404).json({ message: "Membership not found" });
+      }
       return;
     }
 
-    // Owner cannot leave without transferring ownership
-    if (membership.role === MembershipRole.Owner) {
-      res.status(403).json({ message: "Owner must transfer ownership before leaving" });
-      return;
-    }
-
-    await UserProjectMembership.deleteOne({ _id: membership._id });
     await cleanupOrphanedUser(userId!);
 
     res.status(200).json({ message: "Successfully left the project" });
@@ -252,20 +249,16 @@ export const acceptInvitation = async (req: AuthRequest, res: Response) => {
     const projectId = req.user?.projectId;
     const userId = req.user?.id;
 
-    const membership = await UserProjectMembership.findOne({
-      userId,
-      projectId,
-      status: MembershipStatus.Pending,
-    });
+    const membership = await UserProjectMembership.findOneAndUpdate(
+      { userId, projectId, status: MembershipStatus.Pending },
+      { $set: { status: MembershipStatus.Active, joinedAt: new Date() } },
+      { new: true }
+    );
 
     if (!membership) {
       res.status(404).json({ message: "Pending invitation not found" });
       return;
     }
-
-    membership.status = MembershipStatus.Active;
-    membership.joinedAt = new Date();
-    await membership.save();
 
     res.status(200).json({ message: "Invitation accepted", membership });
   } catch (error) {

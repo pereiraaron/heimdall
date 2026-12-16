@@ -32,7 +32,7 @@ const socialAccountSchema = new Schema<ISocialAccount>(
 );
 
 socialAccountSchema.index({ provider: 1, providerUserId: 1 }, { unique: true });
-socialAccountSchema.index({ provider: 1, userId: 1 }, { unique: true });
-socialAccountSchema.index({ userId: 1 });
+// One account per provider per user; userId first so it also serves lookups by userId alone.
+socialAccountSchema.index({ userId: 1, provider: 1 }, { unique: true });
 
 export const SocialAccount = model("SocialAccount", socialAccountSchema);

@@ -1,10 +1,4 @@
 import { Response } from "express";
-import {
-  generateRegistrationOptions as generateRegOptions,
-  verifyRegistrationResponse,
-  generateAuthenticationOptions as generateAuthOptions,
-  verifyAuthenticationResponse,
-} from "@simplewebauthn/server";
 import { User, UserProjectMembership, PasskeyCredential, WebAuthnChallenge } from "../models";
 import { createTokenPair } from "./auth";
 import { AuthRequest, ApiKeyRequest, IPasskeyCredential, MembershipStatus } from "../types";
@@ -14,6 +8,10 @@ const DEFAULT_RP_ID = process.env.WEBAUTHN_RP_ID || "localhost";
 const DEFAULT_RP_NAME = process.env.WEBAUTHN_RP_NAME || "Heimdall";
 const DEFAULT_ORIGIN = process.env.WEBAUTHN_ORIGIN || "http://localhost:3000";
 const CHALLENGE_TTL_SECONDS = 60;
+
+// Loaded on first passkey request: it costs ~77ms of module init that every
+// cold start would otherwise pay, even for password and social logins.
+const loadWebAuthn = () => import("@simplewebauthn/server");
 
 /** A credential as the API returns it: `id` (not Mongo's `_id`) and no key material. */
 type CredentialFields = Pick<
@@ -72,10 +70,11 @@ export const generateRegistrationOptions = async (req: AuthRequest, res: Respons
     const projectId = req.user!.projectId;
     const requestOrigin = req.get("origin");
 
-    const [user, { rpId, rpName }, existingCredentials] = await Promise.all([
+    const [user, { rpId, rpName }, existingCredentials, webAuthn] = await Promise.all([
       User.findById(userId).select("email").lean(),
       getWebAuthnConfig(projectId, requestOrigin),
       PasskeyCredential.find({ userId }).select("credentialId transports").lean(),
+      loadWebAuthn(),
     ]);
 
     if (!user) {
@@ -83,7 +82,7 @@ export const generateRegistrationOptions = async (req: AuthRequest, res: Respons
       return;
     }
 
-    const options = await generateRegOptions({
+    const options = await webAuthn.generateRegistrationOptions({
       rpName,
       rpID: rpId,
       userID: Buffer.from(userId),
@@ -123,12 +122,13 @@ export const verifyRegistration = async (req: AuthRequest, res: Response) => {
   }
 
   try {
-    const [{ expectedRpIds, origins }, challenge] = await Promise.all([
+    const [{ expectedRpIds, origins }, challenge, webAuthn] = await Promise.all([
       getWebAuthnConfig(req.user!.projectId),
       WebAuthnChallenge.findOneAndDelete({
         _id: challengeId,
         userId: req.user!.id,
       }),
+      loadWebAuthn(),
     ]);
 
     if (!challenge) {
@@ -136,7 +136,7 @@ export const verifyRegistration = async (req: AuthRequest, res: Response) => {
       return;
     }
 
-    const verification = await verifyRegistrationResponse({
+    const verification = await webAuthn.verifyRegistrationResponse({
       response: credential,
       expectedChallenge: challenge.challenge,
       expectedOrigin: origins,
@@ -179,9 +179,10 @@ export const generateAuthenticationOptions = async (req: ApiKeyRequest, res: Res
     const requestOrigin = req.get("origin");
     const { email } = req.body || {};
 
-    const [{ rpId }, user] = await Promise.all([
+    const [{ rpId }, user, webAuthn] = await Promise.all([
       getWebAuthnConfig(req.projectId!, requestOrigin),
       email ? User.findOne({ email }).select("_id").lean() : Promise.resolve(null),
+      loadWebAuthn(),
     ]);
 
     let allowCredentials: { id: string; transports?: AuthenticatorTransport[] }[] | undefined;
@@ -198,7 +199,7 @@ export const generateAuthenticationOptions = async (req: ApiKeyRequest, res: Res
       }));
     }
 
-    const options = await generateAuthOptions({
+    const options = await webAuthn.generateAuthenticationOptions({
       rpID: rpId,
       userVerification: "preferred",
       allowCredentials,
@@ -231,10 +232,11 @@ export const verifyAuthentication = async (req: ApiKeyRequest, res: Response) =>
   try {
     const credentialId = credential.id;
 
-    const [{ expectedRpIds, origins }, challenge, storedCredential] = await Promise.all([
+    const [{ expectedRpIds, origins }, challenge, storedCredential, webAuthn] = await Promise.all([
       getWebAuthnConfig(projectId),
       WebAuthnChallenge.findOneAndDelete({ _id: challengeId }),
       PasskeyCredential.findOne({ credentialId }),
+      loadWebAuthn(),
     ]);
 
     if (!challenge) {
@@ -247,7 +249,7 @@ export const verifyAuthentication = async (req: ApiKeyRequest, res: Response) =>
       return;
     }
 
-    const verification = await verifyAuthenticationResponse({
+    const verification = await webAuthn.verifyAuthenticationResponse({
       response: credential,
       expectedChallenge: challenge.challenge,
       expectedOrigin: origins,

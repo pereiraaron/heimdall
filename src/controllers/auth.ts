@@ -139,13 +139,16 @@ export const refresh = async (req: ApiKeyRequest, res: Response) => {
   try {
     const tokenHash = hashToken(refreshToken);
 
-    // Claim-and-revoke in one atomic op: a single round trip, and concurrent
+    // Claim-and-delete in one atomic op: a single round trip, and concurrent
     // replays of the same token lose the race instead of both succeeding.
-    const storedToken = await RefreshToken.findOneAndUpdate(
-      { token: tokenHash, projectId, isRevoked: false },
-      { isRevoked: true },
-      { new: false }
-    ).lean();
+    // Deleting (rather than flagging) keeps the collection to live sessions.
+    // `isRevoked: false` still excludes rows flagged before this change; they
+    // age out through the TTL index within REFRESH_TOKEN_EXPIRY_DAYS.
+    const storedToken = await RefreshToken.findOneAndDelete({
+      token: tokenHash,
+      projectId,
+      isRevoked: false,
+    }).lean();
 
     if (!storedToken) {
       res.status(401).json({ message: "Invalid refresh token" });
@@ -207,18 +210,8 @@ export const logout = async (req: AuthRequest, res: Response) => {
   }
 
   try {
-    const tokenHash = hashToken(refreshToken);
-
-    const storedToken = await RefreshToken.findOneAndUpdate(
-      { token: tokenHash, isRevoked: false },
-      { isRevoked: true },
-      { new: true }
-    );
-
-    if (!storedToken) {
-      res.status(200).json({ message: "Logged out" });
-      return;
-    }
+    // Same response whether or not the token existed, so no document is needed.
+    await RefreshToken.deleteOne({ token: hashToken(refreshToken) });
 
     res.status(200).json({ message: "Logged out" });
   } catch (error) {
@@ -287,17 +280,17 @@ export const register = async (req: ApiKeyRequest, res: Response) => {
       userId = createdUser._id.toString();
     }
 
-    // Create membership for the project
-    await UserProjectMembership.create({
-      userId,
-      projectId,
-      role: MembershipRole.Member,
-      status: MembershipStatus.Active,
-      joinedAt: new Date(),
-    });
-
     if (GRANT_ACCESS_TO_ALL_PROJECTS) {
-      await grantAllProjectsAccess(userId);
+      // One bulk upsert creates this project's membership along with the rest.
+      await grantAllProjectsAccess(userId, projectId);
+    } else {
+      await UserProjectMembership.create({
+        userId,
+        projectId,
+        role: MembershipRole.Member,
+        status: MembershipStatus.Active,
+        joinedAt: new Date(),
+      });
     }
 
     res.status(201).json({ message: `User registered with email ${email}` });

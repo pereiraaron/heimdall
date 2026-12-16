@@ -274,19 +274,28 @@ describe("User Controller", () => {
         _id: "mock-user-id",
         email: "test@example.com",
         username: "testuser",
-        toObject: () => ({ _id: "mock-user-id", email: "test@example.com", username: "testuser" }),
       };
 
-      (UserProjectMembership.findOne as jest.Mock).mockResolvedValue(mockMembership);
-      (User.findByIdAndUpdate as jest.Mock).mockResolvedValue(mockUpdatedUser);
+      (UserProjectMembership.findOne as jest.Mock).mockReturnValue({
+        select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue(mockMembership) }),
+      });
+      (User.findByIdAndUpdate as jest.Mock).mockReturnValue({
+        lean: jest.fn().mockResolvedValue(mockUpdatedUser),
+      });
 
       await updateUserById(mockRequest as AuthRequest, mockResponse as Response);
 
       expect(responseStatus).toHaveBeenCalledWith(200);
+      expect(responseJson).toHaveBeenCalledWith({
+        message: "User updated",
+        user: { ...mockUpdatedUser, role: MembershipRole.Member },
+      });
     });
 
     it("should return 404 when user does not exist in project", async () => {
-      (UserProjectMembership.findOne as jest.Mock).mockResolvedValue(null);
+      (UserProjectMembership.findOne as jest.Mock).mockReturnValue({
+        select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue(null) }),
+      });
 
       await updateUserById(mockRequest as AuthRequest, mockResponse as Response);
 
@@ -296,7 +305,9 @@ describe("User Controller", () => {
 
     it("should handle errors and return status 500", async () => {
       const error = new Error("Database error");
-      (UserProjectMembership.findOne as jest.Mock).mockRejectedValue(error);
+      (UserProjectMembership.findOne as jest.Mock).mockReturnValue({
+        select: jest.fn().mockReturnValue({ lean: jest.fn().mockRejectedValue(error) }),
+      });
 
       await updateUserById(mockRequest as AuthRequest, mockResponse as Response);
 

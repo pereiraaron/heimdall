@@ -18,22 +18,30 @@ export const clearProjectIdsCache = () => {
 /**
  * Creates an active membership for the given user in every project
  * that they don't already belong to.
+ *
+ * `includeProjectId` is always covered, even if the cached project list
+ * predates it, so callers can fold their own membership into this write.
  */
-export const grantAllProjectsAccess = async (userId: string) => {
+export const grantAllProjectsAccess = async (userId: string, includeProjectId?: string) => {
   let projectIds = projectIdsCache.get(PROJECT_IDS_KEY);
   if (!projectIds) {
     const allProjects = await Project.find({}, "_id").lean();
     projectIds = allProjects.map((project) => project._id);
     projectIdsCache.set(PROJECT_IDS_KEY, projectIds);
   }
-  if (projectIds.length === 0) return;
+
+  const targets: (Types.ObjectId | string)[] =
+    includeProjectId && !projectIds.some((id) => id.toString() === includeProjectId)
+      ? [...projectIds, includeProjectId]
+      : projectIds;
+  if (targets.length === 0) return;
 
   const now = new Date();
 
   // Upserts against the unique {userId, projectId} index: one round trip, and
   // no read of existing memberships. $setOnInsert leaves existing rows untouched.
   await UserProjectMembership.bulkWrite(
-    projectIds.map((projectId) => ({
+    targets.map((projectId) => ({
       updateOne: {
         filter: { userId, projectId },
         update: {

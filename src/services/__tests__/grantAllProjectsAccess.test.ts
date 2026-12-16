@@ -80,6 +80,33 @@ describe("grantAllProjectsAccess", () => {
     expect(UserProjectMembership.bulkWrite).not.toHaveBeenCalled();
   });
 
+  it("should add an included project the cached list doesn't know yet", async () => {
+    mockFindLean(Project.find as jest.Mock, [{ _id: "p1" }]);
+
+    await grantAllProjectsAccess("user-123", "p-new");
+
+    const projectIds = bulkWriteOps().map(
+      (op: { updateOne: { filter: { projectId: string } } }) => op.updateOne.filter.projectId
+    );
+    expect(projectIds).toEqual(["p1", "p-new"]);
+  });
+
+  it("should not duplicate an included project that is already listed", async () => {
+    mockFindLean(Project.find as jest.Mock, [{ _id: "p1" }, { _id: "p2" }]);
+
+    await grantAllProjectsAccess("user-123", "p2");
+
+    expect(bulkWriteOps()).toHaveLength(2);
+  });
+
+  it("should still write the included project when there are no others", async () => {
+    mockFindLean(Project.find as jest.Mock, []);
+
+    await grantAllProjectsAccess("user-123", "p-only");
+
+    expect(bulkWriteOps()).toHaveLength(1);
+  });
+
   it("should reuse the cached project ids on later calls", async () => {
     mockFindLean(Project.find as jest.Mock, [{ _id: "p1" }]);
 

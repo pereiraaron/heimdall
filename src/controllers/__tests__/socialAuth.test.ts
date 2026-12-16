@@ -56,6 +56,11 @@ jest.mock("jsonwebtoken", () => ({
   sign: jest.fn().mockReturnValue("mock-access-token"),
 }));
 
+/** Mirrors a .select().lean() query chain. */
+const mockSelectLean = (value: unknown) => ({
+  select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue(value) }),
+});
+
 describe("Social Auth Controller", () => {
   let mockResponse: Partial<Response>;
   let responseJson: jest.Mock;
@@ -135,9 +140,9 @@ describe("Social Auth Controller", () => {
           google: { enabled: true, clientId: "id", clientSecret: "secret" },
         },
       });
-      (SocialAccount.findOne as jest.Mock).mockResolvedValue({
-        userId: "existing-user-id",
-      });
+      (SocialAccount.findOne as jest.Mock).mockReturnValue(
+        mockSelectLean({ userId: "existing-user-id" })
+      );
       (User.findById as jest.Mock).mockReturnValue({
         select: jest.fn().mockReturnValue({
           lean: jest.fn().mockResolvedValue({
@@ -170,9 +175,9 @@ describe("Social Auth Controller", () => {
           google: { enabled: true, clientId: "id", clientSecret: "secret" },
         },
       });
-      (SocialAccount.findOne as jest.Mock).mockResolvedValue({
-        userId: "disabled-user-id",
-      });
+      (SocialAccount.findOne as jest.Mock).mockReturnValue(
+        mockSelectLean({ userId: "disabled-user-id" })
+      );
       (User.findById as jest.Mock).mockReturnValue({
         select: jest.fn().mockReturnValue({
           lean: jest.fn().mockResolvedValue({
@@ -197,9 +202,9 @@ describe("Social Auth Controller", () => {
           google: { enabled: true, clientId: "id", clientSecret: "secret" },
         },
       });
-      (SocialAccount.findOne as jest.Mock).mockResolvedValue({
-        userId: "user-no-membership",
-      });
+      (SocialAccount.findOne as jest.Mock).mockReturnValue(
+        mockSelectLean({ userId: "user-no-membership" })
+      );
       (User.findById as jest.Mock).mockReturnValue({
         select: jest.fn().mockReturnValue({
           lean: jest.fn().mockResolvedValue({
@@ -223,7 +228,7 @@ describe("Social Auth Controller", () => {
           google: { enabled: true, clientId: "id", clientSecret: "secret" },
         },
       });
-      (SocialAccount.findOne as jest.Mock).mockResolvedValue(null);
+      (SocialAccount.findOne as jest.Mock).mockReturnValue(mockSelectLean(null));
       (User.findOne as jest.Mock).mockReturnValue({
         select: jest.fn().mockResolvedValue(null),
       });
@@ -391,6 +396,7 @@ describe("Social Auth Controller", () => {
         }),
       });
       (SocialAccount.find as jest.Mock).mockReturnValue({
+        select: jest.fn().mockReturnThis(),
         lean: jest.fn().mockResolvedValue([{ provider: "google", userId: "user-123" }]),
       });
 
@@ -411,6 +417,7 @@ describe("Social Auth Controller", () => {
         }),
       });
       (SocialAccount.find as jest.Mock).mockReturnValue({
+        select: jest.fn().mockReturnThis(),
         lean: jest.fn().mockResolvedValue([{ provider: "google", userId: "user-123" }]),
       });
       (SocialAccount.findOneAndDelete as jest.Mock).mockResolvedValue(null);
@@ -427,6 +434,7 @@ describe("Social Auth Controller", () => {
         }),
       });
       (SocialAccount.find as jest.Mock).mockReturnValue({
+        select: jest.fn().mockReturnThis(),
         lean: jest.fn().mockResolvedValue([{ provider: "google", userId: "user-123" }]),
       });
       (SocialAccount.findOneAndDelete as jest.Mock).mockResolvedValue({ _id: "deleted" });
@@ -446,6 +454,7 @@ describe("Social Auth Controller", () => {
         }),
       });
       (SocialAccount.find as jest.Mock).mockReturnValue({
+        select: jest.fn().mockReturnThis(),
         lean: jest.fn().mockResolvedValue([
           { provider: "google", userId: "user-123" },
           { provider: "github", userId: "user-123" },
@@ -465,6 +474,7 @@ describe("Social Auth Controller", () => {
         }),
       });
       (SocialAccount.find as jest.Mock).mockReturnValue({
+        select: jest.fn().mockReturnThis(),
         lean: jest.fn().mockResolvedValue([]),
       });
 

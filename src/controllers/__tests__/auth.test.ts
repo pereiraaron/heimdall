@@ -1,12 +1,16 @@
 import { Response } from "express";
 import { login, register, refresh, logout } from "../auth";
+import { grantAllProjectsAccess } from "../../services/grantAllProjectsAccess";
 import { User, UserProjectMembership, RefreshToken, PasskeyCredential } from "../../models";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { ApiKeyRequest, AuthRequest, MembershipRole, MembershipStatus } from "../../types";
 
+let mockGrantAccessToAllProjects = false;
 jest.mock("../../config/flags", () => ({
-  GRANT_ACCESS_TO_ALL_PROJECTS: false,
+  get GRANT_ACCESS_TO_ALL_PROJECTS() {
+    return mockGrantAccessToAllProjects;
+  },
 }));
 
 jest.mock("../../services/grantAllProjectsAccess", () => ({
@@ -32,7 +36,8 @@ jest.mock("../../models", () => ({
   RefreshToken: {
     create: jest.fn(),
     findOne: jest.fn(),
-    findOneAndUpdate: jest.fn(),
+    findOneAndDelete: jest.fn(),
+    deleteOne: jest.fn(),
   },
   PasskeyCredential: {
     exists: jest.fn(),
@@ -280,7 +285,7 @@ describe("Auth Controller", () => {
 
     it("should return 401 if refresh token is invalid", async () => {
       mockRequest.body = { refreshToken: "invalid-token" };
-      (RefreshToken.findOneAndUpdate as jest.Mock).mockReturnValueOnce({
+      (RefreshToken.findOneAndDelete as jest.Mock).mockReturnValueOnce({
         lean: jest.fn().mockResolvedValue(null),
       });
 
@@ -297,7 +302,7 @@ describe("Auth Controller", () => {
       const pastDate = new Date();
       pastDate.setDate(pastDate.getDate() - 1);
 
-      (RefreshToken.findOneAndUpdate as jest.Mock).mockReturnValueOnce({
+      (RefreshToken.findOneAndDelete as jest.Mock).mockReturnValueOnce({
         lean: jest.fn().mockResolvedValue({ expiresAt: pastDate, isRevoked: false }),
       });
 
@@ -314,7 +319,7 @@ describe("Auth Controller", () => {
       const futureDate = new Date();
       futureDate.setDate(futureDate.getDate() + 7);
 
-      (RefreshToken.findOneAndUpdate as jest.Mock).mockReturnValueOnce({
+      (RefreshToken.findOneAndDelete as jest.Mock).mockReturnValueOnce({
         lean: jest.fn().mockResolvedValue({
           userId: "user123",
           projectId: "project-123",
@@ -352,19 +357,18 @@ describe("Auth Controller", () => {
       );
     });
 
-    it("should claim and revoke the old token in a single atomic update", async () => {
+    it("should claim and delete the old token in a single atomic op", async () => {
       mockRequest.body = { refreshToken: "valid-refresh-token" };
-      (RefreshToken.findOneAndUpdate as jest.Mock).mockReturnValueOnce({
+      (RefreshToken.findOneAndDelete as jest.Mock).mockReturnValueOnce({
         lean: jest.fn().mockResolvedValue(null),
       });
 
       await refresh(mockRequest as ApiKeyRequest, mockResponse as Response);
 
-      expect(RefreshToken.findOneAndUpdate).toHaveBeenCalledTimes(1);
-      expect(RefreshToken.findOneAndUpdate).toHaveBeenCalledWith(
-        expect.objectContaining({ projectId: "project-123", isRevoked: false }),
-        { isRevoked: true },
-        { new: false }
+      expect(RefreshToken.findOneAndDelete).toHaveBeenCalledTimes(1);
+      // isRevoked: false still excludes rows flagged before tokens were deleted outright.
+      expect(RefreshToken.findOneAndDelete).toHaveBeenCalledWith(
+        expect.objectContaining({ projectId: "project-123", isRevoked: false })
       );
     });
   });
@@ -402,10 +406,11 @@ describe("Auth Controller", () => {
         },
       };
 
-      (RefreshToken.findOneAndUpdate as jest.Mock).mockResolvedValueOnce({ isRevoked: true });
+      (RefreshToken.deleteOne as jest.Mock).mockResolvedValueOnce({ deletedCount: 1 });
 
       await logout(authRequest as AuthRequest, mockResponse as Response);
 
+      expect(RefreshToken.deleteOne).toHaveBeenCalledWith({ token: expect.any(String) });
       expect(responseStatus).toHaveBeenCalledWith(200);
       expect(responseJson).toHaveBeenCalledWith({ message: "Logged out" });
     });
@@ -453,6 +458,30 @@ describe("Auth Controller", () => {
 
       await register(mockRequest as ApiKeyRequest, mockResponse as Response);
 
+      expect(responseStatus).toHaveBeenCalledWith(201);
+    });
+
+    it("should fold this project's membership into the bulk grant when granting all projects", async () => {
+      mockGrantAccessToAllProjects = true;
+      mockRequest.body = { email: "test@example.com", password: "password123" };
+
+      (User.findOne as jest.Mock).mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue(null) }),
+      });
+      (bcrypt.hash as jest.Mock).mockResolvedValueOnce("hashedPassword");
+      (User.create as jest.Mock).mockResolvedValueOnce({
+        _id: "newuser123",
+        email: "test@example.com",
+      });
+
+      try {
+        await register(mockRequest as ApiKeyRequest, mockResponse as Response);
+      } finally {
+        mockGrantAccessToAllProjects = false;
+      }
+
+      expect(grantAllProjectsAccess).toHaveBeenCalledWith("newuser123", "project-123");
+      expect(UserProjectMembership.create).not.toHaveBeenCalled();
       expect(responseStatus).toHaveBeenCalledWith(201);
     });
 

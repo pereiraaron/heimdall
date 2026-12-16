@@ -20,7 +20,8 @@ const PORT = process.env.PORT || 7001;
 
 // Let browsers cache preflight responses for 10 minutes instead of re-sending OPTIONS
 app.use(cors({ maxAge: 600 }));
-app.use(compression());
+// Vercel's edge already compresses responses; doing it here too is wasted work.
+if (!process.env.VERCEL) app.use(compression());
 app.use(express.json());
 
 // Health check — must not depend on the database
