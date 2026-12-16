@@ -7,13 +7,29 @@ import {
 } from "@simplewebauthn/server";
 import { User, UserProjectMembership, PasskeyCredential, WebAuthnChallenge } from "../models";
 import { createTokenPair } from "./auth";
-import { AuthRequest, ApiKeyRequest, MembershipStatus } from "../types";
+import { AuthRequest, ApiKeyRequest, IPasskeyCredential, MembershipStatus } from "../types";
 import { getProjectById } from "../services/projectConfig";
 
 const DEFAULT_RP_ID = process.env.WEBAUTHN_RP_ID || "localhost";
 const DEFAULT_RP_NAME = process.env.WEBAUTHN_RP_NAME || "Heimdall";
 const DEFAULT_ORIGIN = process.env.WEBAUTHN_ORIGIN || "http://localhost:3000";
 const CHALLENGE_TTL_SECONDS = 60;
+
+/** A credential as the API returns it: `id` (not Mongo's `_id`) and no key material. */
+type CredentialFields = Pick<
+  IPasskeyCredential,
+  "name" | "deviceType" | "backedUp" | "createdAt"
+> & {
+  _id: unknown;
+};
+
+const toCredentialResponse = (credential: CredentialFields) => ({
+  id: String(credential._id),
+  name: credential.name,
+  deviceType: credential.deviceType,
+  backedUp: credential.backedUp,
+  createdAt: credential.createdAt,
+});
 
 const getWebAuthnConfig = async (projectId: string, requestOrigin?: string) => {
   // Shared cache — already warm from validateApiKey on the login routes.
@@ -151,12 +167,7 @@ export const verifyRegistration = async (req: AuthRequest, res: Response) => {
 
     res.status(201).json({
       message: "Passkey registered successfully",
-      credential: {
-        id: passkeyCredential._id,
-        name: passkeyCredential.name,
-        deviceType: passkeyCredential.deviceType,
-        backedUp: passkeyCredential.backedUp,
-      },
+      credential: toCredentialResponse(passkeyCredential),
     });
   } catch (error) {
     res.status(500).json({ message: "Failed to verify registration" });
@@ -320,7 +331,7 @@ export const listCredentials = async (req: AuthRequest, res: Response) => {
       .sort({ createdAt: -1 })
       .lean();
 
-    res.status(200).json({ credentials });
+    res.status(200).json({ credentials: credentials.map(toCredentialResponse) });
   } catch (error) {
     res.status(500).json({ message: "Failed to list credentials" });
   }
@@ -346,7 +357,7 @@ export const updateCredential = async (req: AuthRequest, res: Response) => {
       return;
     }
 
-    res.status(200).json({ credential });
+    res.status(200).json({ credential: toCredentialResponse(credential) });
   } catch (error) {
     res.status(500).json({ message: "Failed to update credential" });
   }

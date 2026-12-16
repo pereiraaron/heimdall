@@ -234,6 +234,7 @@ describe("Passkey Controller", () => {
       expect(responseJson).toHaveBeenCalledWith(
         expect.objectContaining({
           message: "Passkey registered successfully",
+          credential: expect.objectContaining({ id: "passkey-123", name: "My Passkey" }),
         })
       );
     });
@@ -533,8 +534,15 @@ describe("Passkey Controller", () => {
         },
       };
 
+      const createdAt = new Date();
       const mockCredentials = [
-        { name: "My Passkey", deviceType: "multiDevice", backedUp: true, createdAt: new Date() },
+        {
+          _id: "cred-id-123",
+          name: "My Passkey",
+          deviceType: "multiDevice",
+          backedUp: true,
+          createdAt,
+        },
       ];
       (PasskeyCredential.find as jest.Mock).mockReturnValueOnce({
         select: jest.fn().mockReturnValue({
@@ -550,7 +558,17 @@ describe("Passkey Controller", () => {
       );
 
       expect(responseStatus).toHaveBeenCalledWith(200);
-      expect(responseJson).toHaveBeenCalledWith({ credentials: mockCredentials });
+      expect(responseJson).toHaveBeenCalledWith({
+        credentials: [
+          {
+            id: "cred-id-123",
+            name: "My Passkey",
+            deviceType: "multiDevice",
+            backedUp: true,
+            createdAt,
+          },
+        ],
+      });
     });
   });
 
@@ -568,7 +586,14 @@ describe("Passkey Controller", () => {
         body: { name: "Updated Name" },
       };
 
-      const mockUpdated = { name: "Updated Name", deviceType: "multiDevice" };
+      const createdAt = new Date();
+      const mockUpdated = {
+        _id: "cred-id-123",
+        name: "Updated Name",
+        deviceType: "multiDevice",
+        backedUp: false,
+        createdAt,
+      };
       (PasskeyCredential.findOneAndUpdate as jest.Mock).mockReturnValueOnce({
         select: jest.fn().mockResolvedValueOnce(mockUpdated),
       });
@@ -579,6 +604,15 @@ describe("Passkey Controller", () => {
       );
 
       expect(responseStatus).toHaveBeenCalledWith(200);
+      expect(responseJson).toHaveBeenCalledWith({
+        credential: {
+          id: "cred-id-123",
+          name: "Updated Name",
+          deviceType: "multiDevice",
+          backedUp: false,
+          createdAt,
+        },
+      });
     });
 
     it("should return 400 if name is missing", async () => {
