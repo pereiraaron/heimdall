@@ -231,6 +231,15 @@ describe("Membership Controller", () => {
       expect(responseJson).toHaveBeenCalledWith({ message: "Email is required" });
     });
 
+    it("should reject an email that is not a string before querying", async () => {
+      mockRequest.body = { email: { $nin: [] }, role: MembershipRole.Member };
+
+      await inviteMember(mockRequest as AuthRequest, mockResponse as Response);
+
+      expect(responseStatus).toHaveBeenCalledWith(400);
+      expect(User.findOne).not.toHaveBeenCalled();
+    });
+
     it("should return 403 if inviter cannot assign the role", async () => {
       mockRequest.body = { email: "new@example.com", role: MembershipRole.Owner };
 

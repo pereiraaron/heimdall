@@ -3,6 +3,7 @@ import { User, UserProjectMembership, PasskeyCredential, WebAuthnChallenge } fro
 import { createTokenPair } from "./auth";
 import { AuthRequest, ApiKeyRequest, IPasskeyCredential, MembershipStatus } from "../types";
 import { getProjectById } from "../services/projectConfig";
+import { isNonEmptyString, isObjectIdString } from "../utils/validation";
 
 const DEFAULT_RP_ID = process.env.WEBAUTHN_RP_ID || "localhost";
 const DEFAULT_RP_NAME = process.env.WEBAUTHN_RP_NAME || "Heimdall";
@@ -116,7 +117,8 @@ export const generateRegistrationOptions = async (req: AuthRequest, res: Respons
 export const verifyRegistration = async (req: AuthRequest, res: Response) => {
   const { challengeId, credential, name } = req.body;
 
-  if (!challengeId || !credential) {
+  // challengeId goes into a filter: only accept the id form the API hands out.
+  if (!isObjectIdString(challengeId) || !credential) {
     res.status(400).json({ message: "challengeId and credential are required" });
     return;
   }
@@ -179,9 +181,18 @@ export const generateAuthenticationOptions = async (req: ApiKeyRequest, res: Res
     const requestOrigin = req.get("origin");
     const { email } = req.body || {};
 
+    // Optional, but when given it must be a string: an operator object such as
+    // { "$regex": "^a" } would turn the lookup into an oracle for every user's email.
+    if (email !== undefined && typeof email !== "string") {
+      res.status(400).json({ message: "email must be a string" });
+      return;
+    }
+
     const [{ rpId }, user, webAuthn] = await Promise.all([
       getWebAuthnConfig(req.projectId!, requestOrigin),
-      email ? User.findOne({ email }).select("_id").lean() : Promise.resolve(null),
+      isNonEmptyString(email)
+        ? User.findOne({ email }).select("_id").lean()
+        : Promise.resolve(null),
       loadWebAuthn(),
     ]);
 
@@ -224,7 +235,8 @@ export const verifyAuthentication = async (req: ApiKeyRequest, res: Response) =>
   const { challengeId, credential } = req.body;
   const projectId = req.projectId!;
 
-  if (!challengeId || !credential) {
+  // Both ids go into filters: an operator object would match, and delete, any challenge.
+  if (!isObjectIdString(challengeId) || !isNonEmptyString(credential?.id)) {
     res.status(400).json({ message: "challengeId and credential are required" });
     return;
   }
@@ -284,7 +296,7 @@ export const verifyAuthentication = async (req: ApiKeyRequest, res: Response) =>
     storedCredential.counter = newCounter;
     const [, user, membership] = await Promise.all([
       storedCredential.save(),
-      User.findById(storedCredential.userId).select("email username").lean(),
+      User.findById(storedCredential.userId).select("email username isActive").lean(),
       UserProjectMembership.findOne({
         userId: storedCredential.userId,
         projectId,
@@ -294,6 +306,11 @@ export const verifyAuthentication = async (req: ApiKeyRequest, res: Response) =>
 
     if (!user) {
       res.status(401).json({ message: "User not found" });
+      return;
+    }
+
+    if (user.isActive === false) {
+      res.status(401).json({ message: "Account is disabled" });
       return;
     }
 

@@ -213,7 +213,6 @@
       "UpdateUserRequest": {
         "type": "object",
         "properties": {
-          "email": { "type": "string", "format": "email" },
           "username": { "type": "string" }
         }
       },
@@ -890,7 +889,7 @@
       "put": {
         "tags": ["Users"],
         "summary": "Update user",
-        "description": "Updates email and/or username for a user in the current project. Requires Admin role or higher.",
+        "description": "Updates the username of a user in the current project. Requires Admin role or higher. Email cannot be changed here: user records are shared by every project, so a request that includes `email` is rejected with 400.",
         "security": [{ "BearerAuth": [] }],
         "parameters": [
           {
@@ -924,6 +923,10 @@
               }
             }
           },
+          "400": {
+            "description": "The request tried to change the email",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
           "404": {
             "description": "User not found in this project",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
@@ -937,7 +940,7 @@
       "delete": {
         "tags": ["Users"],
         "summary": "Remove user from project",
-        "description": "Removes a user's membership from the current project. Requires Admin role or higher.",
+        "description": "Removes a user's membership from the current project. Requires Admin role or higher. The Owner can't be removed, and an actor can only remove members whose role is below their own.",
         "security": [{ "BearerAuth": [] }],
         "parameters": [
           {
@@ -951,6 +954,10 @@
         "responses": {
           "200": {
             "description": "User removed",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "403": {
+            "description": "The target is the Owner, or has a role equal to or higher than the actor's",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
           },
           "404": {

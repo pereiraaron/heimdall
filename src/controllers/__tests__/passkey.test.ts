@@ -128,7 +128,7 @@ describe("Passkey Controller", () => {
         rp: { name: "Heimdall", id: "localhost" },
       });
       (WebAuthnChallenge.create as jest.Mock).mockResolvedValueOnce({
-        _id: "challenge-id-123",
+        _id: "64b7f0c2a1b2c3d4e5f60123",
       });
 
       await generateRegistrationOptions(
@@ -140,7 +140,7 @@ describe("Passkey Controller", () => {
       expect(responseJson).toHaveBeenCalledWith(
         expect.objectContaining({
           options: expect.objectContaining({ challenge: "test-challenge" }),
-          challengeId: "challenge-id-123",
+          challengeId: "64b7f0c2a1b2c3d4e5f60123",
         })
       );
     });
@@ -196,7 +196,7 @@ describe("Passkey Controller", () => {
         membershipId: "membership123",
       },
       body: {
-        challengeId: "challenge-id-123",
+        challengeId: "64b7f0c2a1b2c3d4e5f60123",
         credential: { id: "cred-id", response: { transports: ["internal"] } },
         name: "My Passkey",
       },
@@ -282,6 +282,22 @@ describe("Passkey Controller", () => {
   });
 
   describe("generateAuthenticationOptions", () => {
+    it("should reject an email that is not a string before querying", async () => {
+      const req: Partial<ApiKeyRequest> = {
+        body: { email: { $regex: "^a" } },
+        projectId: "project-123",
+        get: jest.fn(),
+      };
+
+      await generateAuthenticationOptions(
+        req as ApiKeyRequest,
+        { status: responseStatus } as unknown as Response
+      );
+
+      expect(responseStatus).toHaveBeenCalledWith(400);
+      expect(User.findOne).not.toHaveBeenCalled();
+    });
+
     it("should return 200 with authentication options (no email)", async () => {
       const mockReq: Partial<ApiKeyRequest> = {
         body: {},
@@ -293,7 +309,7 @@ describe("Passkey Controller", () => {
         challenge: "auth-challenge",
       });
       (WebAuthnChallenge.create as jest.Mock).mockResolvedValueOnce({
-        _id: "challenge-id-456",
+        _id: "64b7f0c2a1b2c3d4e5f60456",
       });
 
       await generateAuthenticationOptions(
@@ -305,7 +321,7 @@ describe("Passkey Controller", () => {
       expect(responseJson).toHaveBeenCalledWith(
         expect.objectContaining({
           options: expect.objectContaining({ challenge: "auth-challenge" }),
-          challengeId: "challenge-id-456",
+          challengeId: "64b7f0c2a1b2c3d4e5f60456",
         })
       );
     });
@@ -334,7 +350,7 @@ describe("Passkey Controller", () => {
         challenge: "auth-challenge",
       });
       (WebAuthnChallenge.create as jest.Mock).mockResolvedValueOnce({
-        _id: "challenge-id-789",
+        _id: "64b7f0c2a1b2c3d4e5f60789",
       });
 
       await generateAuthenticationOptions(
@@ -368,7 +384,7 @@ describe("Passkey Controller", () => {
   describe("verifyAuthentication", () => {
     const mockReq: Partial<ApiKeyRequest> = {
       body: {
-        challengeId: "challenge-id-123",
+        challengeId: "64b7f0c2a1b2c3d4e5f60123",
         credential: { id: "Y3JlZC1pZA", response: {} },
       },
       projectId: "project-123",
@@ -435,6 +451,78 @@ describe("Passkey Controller", () => {
       );
 
       expect(responseStatus).toHaveBeenCalledWith(400);
+    });
+
+    it("should return 401 if the account is disabled", async () => {
+      (WebAuthnChallenge.findOneAndDelete as jest.Mock).mockResolvedValueOnce({
+        challenge: "auth-challenge",
+      });
+      (PasskeyCredential.findOne as jest.Mock).mockResolvedValueOnce({
+        credentialId: "Y3JlZC1pZA",
+        publicKey: Buffer.from([1, 2, 3]),
+        counter: 0,
+        transports: ["internal"],
+        userId: "user123",
+        save: jest.fn(),
+      });
+      simpleWebAuthn.verifyAuthenticationResponse.mockResolvedValueOnce({
+        verified: true,
+        authenticationInfo: { newCounter: 1 },
+      });
+      (User.findById as jest.Mock).mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockResolvedValue({
+            _id: { toString: () => "user123" },
+            email: "test@example.com",
+            isActive: false,
+          }),
+        }),
+      });
+      (UserProjectMembership.findOne as jest.Mock).mockReturnValueOnce({
+        lean: jest.fn().mockResolvedValue({
+          _id: { toString: () => "membership123" },
+          role: MembershipRole.Member,
+        }),
+      });
+
+      await verifyAuthentication(
+        mockReq as ApiKeyRequest,
+        { status: responseStatus } as unknown as Response
+      );
+
+      expect(responseStatus).toHaveBeenCalledWith(401);
+      expect(responseJson).toHaveBeenCalledWith({ message: "Account is disabled" });
+      expect(RefreshToken.create).not.toHaveBeenCalled();
+    });
+
+    it("should reject a challengeId that is not an id before querying", async () => {
+      const req: Partial<ApiKeyRequest> = {
+        body: { challengeId: { $ne: null }, credential: { id: "Y3JlZC1pZA" } },
+        projectId: "project-123",
+      };
+
+      await verifyAuthentication(
+        req as ApiKeyRequest,
+        { status: responseStatus } as unknown as Response
+      );
+
+      expect(responseStatus).toHaveBeenCalledWith(400);
+      expect(WebAuthnChallenge.findOneAndDelete).not.toHaveBeenCalled();
+    });
+
+    it("should reject a credential id that is not a string before querying", async () => {
+      const req: Partial<ApiKeyRequest> = {
+        body: { challengeId: "64b7f0c2a1b2c3d4e5f60123", credential: { id: { $gt: "" } } },
+        projectId: "project-123",
+      };
+
+      await verifyAuthentication(
+        req as ApiKeyRequest,
+        { status: responseStatus } as unknown as Response
+      );
+
+      expect(responseStatus).toHaveBeenCalledWith(400);
+      expect(PasskeyCredential.findOne).not.toHaveBeenCalled();
     });
 
     it("should return 400 if challenge not found", async () => {

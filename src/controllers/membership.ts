@@ -4,6 +4,7 @@ import { User, UserProjectMembership } from "../models";
 import { AuthRequest, MembershipRole, MembershipStatus, canManageRole } from "../types";
 import { cleanupOrphanedUser } from "../services/cleanupUserData";
 import { parsePagination } from "../utils/pagination";
+import { isNonEmptyString } from "../utils/validation";
 
 export const getProjectMembers = async (req: AuthRequest, res: Response) => {
   try {
@@ -64,7 +65,7 @@ export const inviteMember = async (req: AuthRequest, res: Response) => {
     const inviterRole = req.user?.role as MembershipRole;
     const { email, role = MembershipRole.Member } = req.body;
 
-    if (!email) {
+    if (!isNonEmptyString(email)) {
       res.status(400).json({ message: "Email is required" });
       return;
     }

@@ -25,6 +25,7 @@ jest.mock("../../models", () => ({
     find: jest.fn().mockReturnThis(),
     findOne: jest.fn().mockReturnThis(),
     findOneAndDelete: jest.fn(),
+    deleteOne: jest.fn(),
     countDocuments: jest.fn(),
     populate: jest.fn(),
     exists: jest.fn(),
@@ -264,27 +265,33 @@ describe("User Controller", () => {
   });
 
   describe("updateUserById", () => {
-    it("should update a user and return status 200", async () => {
-      const mockMembership = {
-        _id: "membership-id",
-        role: MembershipRole.Member,
-      };
+    const mockMembershipQuery = (lean: jest.Mock) =>
+      (UserProjectMembership.findOne as jest.Mock).mockReturnValue({
+        select: jest.fn().mockReturnValue({ lean }),
+      });
 
+    beforeEach(() => {
+      mockRequest.body = { username: "testuser" };
+    });
+
+    it("should update a user and return status 200", async () => {
       const mockUpdatedUser = {
         _id: "mock-user-id",
         email: "test@example.com",
         username: "testuser",
       };
-
-      (UserProjectMembership.findOne as jest.Mock).mockReturnValue({
-        select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue(mockMembership) }),
-      });
+      mockMembershipQuery(jest.fn().mockResolvedValue({ role: MembershipRole.Member }));
       (User.findByIdAndUpdate as jest.Mock).mockReturnValue({
         lean: jest.fn().mockResolvedValue(mockUpdatedUser),
       });
 
       await updateUserById(mockRequest as AuthRequest, mockResponse as Response);
 
+      expect(User.findByIdAndUpdate).toHaveBeenCalledWith(
+        "mock-user-id",
+        { username: "testuser" },
+        expect.anything()
+      );
       expect(responseStatus).toHaveBeenCalledWith(200);
       expect(responseJson).toHaveBeenCalledWith({
         message: "User updated",
@@ -292,10 +299,17 @@ describe("User Controller", () => {
       });
     });
 
+    it("should refuse to change the email, since users are shared across projects", async () => {
+      mockRequest.body = { email: "attacker@example.com", username: "testuser" };
+
+      await updateUserById(mockRequest as AuthRequest, mockResponse as Response);
+
+      expect(responseStatus).toHaveBeenCalledWith(400);
+      expect(User.findByIdAndUpdate).not.toHaveBeenCalled();
+    });
+
     it("should return 404 when user does not exist in project", async () => {
-      (UserProjectMembership.findOne as jest.Mock).mockReturnValue({
-        select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue(null) }),
-      });
+      mockMembershipQuery(jest.fn().mockResolvedValue(null));
 
       await updateUserById(mockRequest as AuthRequest, mockResponse as Response);
 
@@ -304,10 +318,7 @@ describe("User Controller", () => {
     });
 
     it("should handle errors and return status 500", async () => {
-      const error = new Error("Database error");
-      (UserProjectMembership.findOne as jest.Mock).mockReturnValue({
-        select: jest.fn().mockReturnValue({ lean: jest.fn().mockRejectedValue(error) }),
-      });
+      mockMembershipQuery(jest.fn().mockRejectedValue(new Error("Database error")));
 
       await updateUserById(mockRequest as AuthRequest, mockResponse as Response);
 
@@ -319,28 +330,48 @@ describe("User Controller", () => {
   });
 
   describe("deleteUserById", () => {
-    it("should delete a user from project and return status 200", async () => {
-      const mockMembership = {
-        _id: "membership-id",
-        userId: "mock-user-id",
-      };
+    const mockTarget = (value: unknown) =>
+      (UserProjectMembership.findOne as jest.Mock).mockReturnValue({
+        select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue(value) }),
+      });
 
-      (UserProjectMembership.findOneAndDelete as jest.Mock).mockResolvedValue(mockMembership);
+    it("should delete a user from project and return status 200", async () => {
+      mockTarget({ _id: "membership-id", role: MembershipRole.Member });
+      (UserProjectMembership.deleteOne as jest.Mock).mockResolvedValue({ deletedCount: 1 });
 
       await deleteUserById(mockRequest as AuthRequest, mockResponse as Response);
 
-      expect(UserProjectMembership.findOneAndDelete).toHaveBeenCalledWith({
+      expect(UserProjectMembership.findOne).toHaveBeenCalledWith({
         userId: "mock-user-id",
         projectId: "project-123",
       });
+      expect(UserProjectMembership.deleteOne).toHaveBeenCalledWith({ _id: "membership-id" });
       expect(responseStatus).toHaveBeenCalledWith(200);
       expect(responseJson).toHaveBeenCalledWith({
         message: "User removed from project successfully",
       });
     });
 
+    it("should refuse to remove the owner", async () => {
+      mockTarget({ _id: "membership-id", role: MembershipRole.Owner });
+
+      await deleteUserById(mockRequest as AuthRequest, mockResponse as Response);
+
+      expect(responseStatus).toHaveBeenCalledWith(403);
+      expect(UserProjectMembership.deleteOne).not.toHaveBeenCalled();
+    });
+
+    it("should refuse to remove a member with an equal role", async () => {
+      mockTarget({ _id: "membership-id", role: MembershipRole.Admin });
+
+      await deleteUserById(mockRequest as AuthRequest, mockResponse as Response);
+
+      expect(responseStatus).toHaveBeenCalledWith(403);
+      expect(UserProjectMembership.deleteOne).not.toHaveBeenCalled();
+    });
+
     it("should return 404 when user does not exist in project", async () => {
-      (UserProjectMembership.findOneAndDelete as jest.Mock).mockResolvedValue(null);
+      mockTarget(null);
 
       await deleteUserById(mockRequest as AuthRequest, mockResponse as Response);
 
@@ -349,8 +380,11 @@ describe("User Controller", () => {
     });
 
     it("should handle errors and return status 500", async () => {
-      const error = new Error("Database error");
-      (UserProjectMembership.findOneAndDelete as jest.Mock).mockRejectedValue(error);
+      (UserProjectMembership.findOne as jest.Mock).mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockRejectedValue(new Error("Database error")),
+        }),
+      });
 
       await deleteUserById(mockRequest as AuthRequest, mockResponse as Response);
 

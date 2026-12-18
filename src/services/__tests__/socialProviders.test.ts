@@ -31,6 +31,27 @@ describe("socialProviders", () => {
   });
 
   describe("Google exchange", () => {
+    it("should throw if Google has not verified the email", async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: jest.fn().mockResolvedValue({ id_token: "mock-id-token" }),
+      });
+      (jwt.decode as jest.Mock).mockReturnValue({
+        sub: "google-user-123",
+        email: "victim@example.com",
+        email_verified: false,
+      });
+
+      await expect(
+        exchangeCodeForProfile(
+          SocialProvider.Google,
+          "auth-code",
+          "http://localhost/callback",
+          mockConfig
+        )
+      ).rejects.toThrow("Google account email is not verified");
+    });
+
     it("should exchange code and return profile", async () => {
       mockFetch.mockResolvedValue({
         ok: true,
@@ -39,6 +60,7 @@ describe("socialProviders", () => {
       (jwt.decode as jest.Mock).mockReturnValue({
         sub: "google-user-123",
         email: "user@gmail.com",
+        email_verified: true,
         name: "Test User",
       });
 
@@ -276,6 +298,7 @@ describe("socialProviders", () => {
       (jwt.decode as jest.Mock).mockReturnValue({
         sub: "apple-user-123",
         email: "user@icloud.com",
+        email_verified: "true",
       });
 
       const result = await exchangeCodeForProfile(
@@ -345,6 +368,27 @@ describe("socialProviders", () => {
           mockAppleConfig
         )
       ).rejects.toThrow("Invalid Apple ID token");
+    });
+
+    it("should throw if Apple has not verified the email", async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: jest.fn().mockResolvedValue({ id_token: "apple-token" }),
+      });
+      (jwt.decode as jest.Mock).mockReturnValue({
+        sub: "apple-user-456",
+        email: "victim@example.com",
+        email_verified: "false",
+      });
+
+      await expect(
+        exchangeCodeForProfile(
+          SocialProvider.Apple,
+          "auth-code",
+          "http://localhost/callback",
+          mockAppleConfig
+        )
+      ).rejects.toThrow("Apple account email is not verified");
     });
 
     it("should throw if email not provided by Apple", async () => {

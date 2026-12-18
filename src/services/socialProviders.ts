@@ -12,6 +12,13 @@ const GITHUB_USER_URL = "https://api.github.com/user";
 const GITHUB_EMAILS_URL = "https://api.github.com/user/emails";
 const APPLE_TOKEN_URL = "https://appleid.apple.com/auth/token";
 
+/**
+ * Social login matches existing accounts by email, so an unverified email claim
+ * would let anyone sign in as whoever owns that address. Google sends a boolean;
+ * Apple has sent both a boolean and the string "true".
+ */
+const isEmailVerified = (claim: unknown): boolean => claim === true || claim === "true";
+
 const googleExchange = async (
   code: string,
   redirectUri: string,
@@ -44,11 +51,16 @@ const googleExchange = async (
   const decoded = jwt.decode(idToken) as {
     sub: string;
     email: string;
+    email_verified?: boolean;
     name?: string;
   } | null;
 
   if (!decoded?.sub || !decoded?.email) {
     throw new Error("Invalid Google ID token");
+  }
+
+  if (!isEmailVerified(decoded.email_verified)) {
+    throw new Error("Google account email is not verified");
   }
 
   return {
@@ -176,6 +188,7 @@ const appleExchange = async (
   const decoded = jwt.decode(idToken) as {
     sub: string;
     email?: string;
+    email_verified?: boolean | string;
   } | null;
 
   if (!decoded?.sub) {
@@ -184,6 +197,10 @@ const appleExchange = async (
 
   if (!decoded.email) {
     throw new Error("Apple did not provide an email. Ensure the 'email' scope is requested.");
+  }
+
+  if (!isEmailVerified(decoded.email_verified)) {
+    throw new Error("Apple account email is not verified");
   }
 
   return {

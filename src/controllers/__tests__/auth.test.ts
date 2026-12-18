@@ -88,6 +88,36 @@ describe("Auth Controller", () => {
   });
 
   describe("login", () => {
+    it("should reject an email that is not a string before querying", async () => {
+      mockRequest.body = { email: { $regex: "^a" }, password: "password123" };
+
+      await login(mockRequest as ApiKeyRequest, mockResponse as Response);
+
+      expect(responseStatus).toHaveBeenCalledWith(400);
+      expect(User.findOne).not.toHaveBeenCalled();
+    });
+
+    it("should refuse a disabled account after a correct password", async () => {
+      mockRequest.body = { email: "test@example.com", password: "password123" };
+      (User.findOne as jest.Mock).mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockResolvedValue({
+            _id: "user123",
+            email: "test@example.com",
+            password: "hashedPassword",
+            isActive: false,
+          }),
+        }),
+      });
+      (bcrypt.compare as jest.Mock).mockResolvedValueOnce(true);
+
+      await login(mockRequest as ApiKeyRequest, mockResponse as Response);
+
+      expect(responseStatus).toHaveBeenCalledWith(401);
+      expect(responseJson).toHaveBeenCalledWith({ message: "Account is disabled" });
+      expect(RefreshToken.create).not.toHaveBeenCalled();
+    });
+
     it("should return 400 if email or password is missing", async () => {
       mockRequest.body = { email: "test@example.com" };
       await login(mockRequest as ApiKeyRequest, mockResponse as Response);
@@ -281,6 +311,42 @@ describe("Auth Controller", () => {
       expect(responseJson).toHaveBeenCalledWith({
         message: "Refresh token is required",
       });
+    });
+
+    it("should refuse to refresh for a disabled account", async () => {
+      mockRequest.body = { refreshToken: "valid-refresh-token" };
+      const futureDate = new Date();
+      futureDate.setDate(futureDate.getDate() + 7);
+
+      (RefreshToken.findOneAndDelete as jest.Mock).mockReturnValueOnce({
+        lean: jest.fn().mockResolvedValue({
+          userId: "user123",
+          projectId: "project-123",
+          membershipId: "membership123",
+          expiresAt: futureDate,
+        }),
+      });
+      (UserProjectMembership.findOne as jest.Mock).mockReturnValueOnce({
+        lean: jest.fn().mockResolvedValue({
+          _id: { toString: () => "membership123" },
+          role: MembershipRole.Member,
+        }),
+      });
+      (User.findById as jest.Mock).mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockResolvedValue({
+            _id: { toString: () => "user123" },
+            email: "test@example.com",
+            isActive: false,
+          }),
+        }),
+      });
+
+      await refresh(mockRequest as ApiKeyRequest, mockResponse as Response);
+
+      expect(responseStatus).toHaveBeenCalledWith(401);
+      expect(responseJson).toHaveBeenCalledWith({ message: "Account is disabled" });
+      expect(RefreshToken.create).not.toHaveBeenCalled();
     });
 
     it("should return 401 if refresh token is invalid", async () => {

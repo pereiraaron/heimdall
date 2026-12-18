@@ -7,6 +7,7 @@ import { ApiKeyRequest, AuthRequest, MembershipRole, MembershipStatus } from "..
 import { GRANT_ACCESS_TO_ALL_PROJECTS } from "../config/flags";
 import { grantAllProjectsAccess } from "../services/grantAllProjectsAccess";
 import { getProjectById } from "../services/projectConfig";
+import { isNonEmptyString } from "../utils/validation";
 
 const ACCESS_TOKEN_EXPIRY = "24h";
 const REFRESH_TOKEN_EXPIRY_DAYS = 14;
@@ -50,7 +51,7 @@ export const createTokenPair = async (
 };
 
 export const login = async (req: ApiKeyRequest, res: Response) => {
-  if (!req?.body?.email || !req?.body?.password) {
+  if (!isNonEmptyString(req?.body?.email) || !isNonEmptyString(req?.body?.password)) {
     res.status(400).json({ message: "Email and password are required" });
     return;
   }
@@ -58,7 +59,7 @@ export const login = async (req: ApiKeyRequest, res: Response) => {
   const projectId = req.projectId!;
 
   try {
-    const user = await User.findOne({ email }).select("+password email username").lean();
+    const user = await User.findOne({ email }).select("+password email username isActive").lean();
     if (!user) {
       res.status(401).json({ message: "Invalid credentials" });
       return;
@@ -72,6 +73,13 @@ export const login = async (req: ApiKeyRequest, res: Response) => {
     const isPasswordValid = await bcrypt.compare(password, user.password);
     if (!isPasswordValid) {
       res.status(401).json({ message: "Invalid credentials" });
+      return;
+    }
+
+    // Checked after the password, so the reply doesn't reveal disabled accounts
+    // to someone who doesn't know the password. Same message as socialLogin.
+    if (user.isActive === false) {
+      res.status(401).json({ message: "Account is disabled" });
       return;
     }
 
@@ -131,7 +139,7 @@ export const refresh = async (req: ApiKeyRequest, res: Response) => {
   const { refreshToken } = req.body;
   const projectId = req.projectId!;
 
-  if (!refreshToken) {
+  if (!isNonEmptyString(refreshToken)) {
     res.status(400).json({ message: "Refresh token is required" });
     return;
   }
@@ -165,7 +173,7 @@ export const refresh = async (req: ApiKeyRequest, res: Response) => {
         _id: storedToken.membershipId,
         status: MembershipStatus.Active,
       }).lean(),
-      User.findById(storedToken.userId).select("email username").lean(),
+      User.findById(storedToken.userId).select("email username isActive").lean(),
     ]);
 
     if (!membership) {
@@ -175,6 +183,11 @@ export const refresh = async (req: ApiKeyRequest, res: Response) => {
 
     if (!user) {
       res.status(401).json({ message: "User not found" });
+      return;
+    }
+
+    if (user.isActive === false) {
+      res.status(401).json({ message: "Account is disabled" });
       return;
     }
 
@@ -204,7 +217,7 @@ export const refresh = async (req: ApiKeyRequest, res: Response) => {
 export const logout = async (req: AuthRequest, res: Response) => {
   const { refreshToken } = req.body;
 
-  if (!refreshToken) {
+  if (!isNonEmptyString(refreshToken)) {
     res.status(400).json({ message: "Refresh token is required" });
     return;
   }
@@ -220,7 +233,7 @@ export const logout = async (req: AuthRequest, res: Response) => {
 };
 
 export const register = async (req: ApiKeyRequest, res: Response) => {
-  if (!req?.body?.email || !req?.body?.password) {
+  if (!isNonEmptyString(req?.body?.email) || !isNonEmptyString(req?.body?.password)) {
     res.status(400).json({ message: "Email and password are required" });
     return;
   }
